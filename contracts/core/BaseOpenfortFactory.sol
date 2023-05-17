@@ -8,12 +8,12 @@ import {BaseAccount, UserOperation, IEntryPoint} from "account-abstraction/core/
 import {IBaseOpenfortFactory} from "../interfaces/IBaseOpenfortFactory.sol";
 
 /**
-  * @title BaseOpenfortFactory (Non-upgradeable)
-  * @author Eloi<eloi@openfort.xyz>
-  * @notice Abstract contract to create account factories
-  * It inherits from:
-  *  - IBaseOpenfortFactory
-  */
+ * @title BaseOpenfortFactory (Non-upgradeable)
+ * @author Eloi<eloi@openfort.xyz>
+ * @notice Abstract contract to create account factories
+ * It inherits from:
+ *  - IBaseOpenfortFactory
+ */
 abstract contract BaseOpenfortFactory is IBaseOpenfortFactory {
     address public immutable accountImplementation;
 
@@ -45,7 +45,12 @@ abstract contract BaseOpenfortFactory is IBaseOpenfortFactory {
     /*
      * @notice Deploy a new Account for _admin and a given nonce.
      */
-    function createAccountWithNonce(address _admin, bytes calldata _data, uint256 nonce) external virtual override returns (address) {
+    function createAccountWithNonce(address _admin, bytes calldata _data, uint256 nonce)
+        external
+        virtual
+        override
+        returns (address)
+    {
         address impl = accountImplementation;
         bytes32 salt = keccak256(abi.encode(_admin, nonce));
         address account = Clones.predictDeterministicAddress(impl, salt);
@@ -83,9 +88,5 @@ abstract contract BaseOpenfortFactory is IBaseOpenfortFactory {
      * @dev Called in `createAccount`.
      * Initializes the account contract created in `createAccount`.
      */
-    function _initializeAccount(
-        address _account,
-        address _admin,
-        bytes calldata _data
-    ) internal virtual;
+    function _initializeAccount(address _account, address _admin, bytes calldata _data) internal virtual;
 }
