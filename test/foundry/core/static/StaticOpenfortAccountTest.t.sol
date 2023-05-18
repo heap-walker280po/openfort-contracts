@@ -188,21 +188,15 @@ contract StaticOpenfortAccountTest is Test {
         bytes memory initCallData = abi.encodeWithSignature("createAccount(address,bytes)", accountAdmin, bytes(""));
         bytes memory initCode = abi.encodePacked(abi.encodePacked(address(staticOpenfortFactory)), initCallData);
 
-        UserOperation[] memory userOpCreateAccount = _setupUserOpExecute(
-            account,
-            accountAdminPKey,
-            initCode,
-            address(0),
-            0,
-            bytes("")
-        );
+        UserOperation[] memory userOpCreateAccount =
+            _setupUserOpExecute(account, accountAdminPKey, initCode, address(0), 0, bytes(""));
 
         // Expect that we will see an event containing the account and admin
         vm.expectEmit(true, true, false, true);
         emit AccountCreated(account, accountAdmin);
 
         entryPoint.handleOps(userOpCreateAccount, beneficiary);
-        
+
         // Make sure the smart account does have some code now
         assert(account.code.length > 0);
 
@@ -431,7 +425,6 @@ contract StaticOpenfortAccountTest is Test {
 
         entryPoint.depositTo{value: 1000000000000000000}(account);
         entryPoint.handleOps(userOp, beneficiary);
-
     }
 
     /*
@@ -477,7 +470,7 @@ contract StaticOpenfortAccountTest is Test {
         // Verify that the registered key is not a MasterKey nor has whitelisting
         bool isMasterKey;
         bool isWhitelisted;
-        (, , , isMasterKey, isWhitelisted) = StaticOpenfortAccount(payable(account)).sessionKeys(sessionKey);
+        (,,, isMasterKey, isWhitelisted) = StaticOpenfortAccount(payable(account)).sessionKeys(sessionKey);
         assert(!isMasterKey);
         assert(!isWhitelisted);
 
@@ -496,7 +489,6 @@ contract StaticOpenfortAccountTest is Test {
 
         entryPoint.depositTo{value: 1000000000000000000}(account);
         entryPoint.handleOps(userOp, beneficiary);
-
     }
 
     /*
@@ -745,7 +737,7 @@ contract StaticOpenfortAccountTest is Test {
         // Verify that the registered key is not a MasterKey but has whitelisting
         bool isMasterKey;
         bool isWhitelisted;
-        (, , , isMasterKey, isWhitelisted) = StaticOpenfortAccount(payable(account)).sessionKeys(sessionKey);
+        (,,, isMasterKey, isWhitelisted) = StaticOpenfortAccount(payable(account)).sessionKeys(sessionKey);
         assert(!isMasterKey);
         assert(isWhitelisted);
 
@@ -1000,5 +992,27 @@ contract StaticOpenfortAccountTest is Test {
 
         // Verifiy that the counter has not increased
         assertEq(testCounter.counters(account), 0);
+    }
+
+    /*
+     * 1- Deploy a factory using the old EntryPoint to create an account.
+     * 2- Inform the account of the new EntryPoint by calling updateEntryPoint()
+     */
+    function testUpdateEntryPoint() public {
+        address oldEntryPoint = address(0x0576a174D229E3cFA37253523E645A78A0C91B57);
+        address newEntryPoint = vm.envAddress("ENTRY_POINT_ADDRESS");
+        StaticOpenfortFactory staticOpenfortFactoryOld = new StaticOpenfortFactory(payable(oldEntryPoint));
+
+        // Create an static account wallet using the old EntryPoint and get its address
+        address payable accountOld = payable(staticOpenfortFactoryOld.createAccount(accountAdmin, ""));
+        assertEq(address(StaticOpenfortAccount(accountOld).entryPoint()), oldEntryPoint);
+
+        vm.expectRevert("Ownable: caller is not the owner");
+        StaticOpenfortAccount(accountOld).updateEntryPoint(newEntryPoint);
+
+        vm.prank(accountAdmin);
+        StaticOpenfortAccount(accountOld).updateEntryPoint(newEntryPoint);
+
+        assertEq(address(StaticOpenfortAccount(accountOld).entryPoint()), newEntryPoint);
     }
 }
