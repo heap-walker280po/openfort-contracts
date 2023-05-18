@@ -14,7 +14,18 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeab
  */
 contract UpgradeableOpenfortAccount is BaseUpgradeableOpenfortAccount, UUPSUpgradeable {
     constructor() {
+        entrypointContract = address(0);
         _disableInitializers();
+    }
+
+    /*
+     * @notice Initializes the smart contract wallet.
+     */
+    function initialize(address _defaultAdmin, address _entrypoint, bytes calldata) public override initializer {
+        require(_defaultAdmin != address(0), "_defaultAdmin cannot be 0");
+        require(_entrypoint != address(0), "_entrypoint cannot be 0");
+        _transferOwnership(_defaultAdmin);
+        entrypointContract = _entrypoint;
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
