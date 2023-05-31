@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: UNLICENSED
-pragma solidity ^0.8.12;
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.19;
 
 // Base account contract to inherit from
-import {BaseOpenfortAccount} from "../BaseOpenfortAccount.sol";
+import {BaseOpenfortAccount, IEntryPoint} from "../BaseOpenfortAccount.sol";
 
 /**
  * @title StaticOpenfortAccount (Non-upgradeable)
@@ -13,18 +13,27 @@ import {BaseOpenfortAccount} from "../BaseOpenfortAccount.sol";
  *  - BaseOpenfortAccount
  */
 contract StaticOpenfortAccount is BaseOpenfortAccount {
+    address internal entrypointContract;
+
     event EntryPointUpdated(address oldEntryPoint, address newEntryPoint);
 
     /*
      * @notice Initialize the smart contract wallet.
      */
-    function initialize(address _defaultAdmin, address _entrypoint, bytes calldata) public override initializer {
+    function initialize(address _defaultAdmin, address _entrypoint, bytes calldata) public initializer {
         if (_defaultAdmin == address(0) || _entrypoint == address(0)) {
             revert ZeroAddressNotAllowed();
         }
         emit EntryPointUpdated(entrypointContract, _entrypoint);
         _transferOwnership(_defaultAdmin);
         entrypointContract = _entrypoint;
+    }
+
+    /**
+     * Return the current EntryPoint
+     */
+    function entryPoint() public view override returns (IEntryPoint) {
+        return IEntryPoint(entrypointContract);
     }
 
     /**
