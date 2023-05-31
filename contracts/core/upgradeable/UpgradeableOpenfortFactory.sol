@@ -20,12 +20,12 @@ contract UpgradeableOpenfortFactory is IBaseOpenfortFactory {
     address public immutable entrypointContract;
     address public immutable accountImplementation;
 
-    constructor(address _entrypoint) {
-        if (_entrypoint == address(0)) {
+    constructor(address _entrypoint, address _accountImplementation) {
+        if (_entrypoint == address(0) || _accountImplementation == address(0)) {
             revert ZeroAddressNotAllowed();
         }
         entrypointContract = _entrypoint;
-        accountImplementation = address(new UpgradeableOpenfortAccount());
+        accountImplementation = _accountImplementation;
     }
 
     /*
@@ -41,13 +41,9 @@ contract UpgradeableOpenfortFactory is IBaseOpenfortFactory {
 
         emit AccountCreated(account, _admin);
         account = address(
-            UpgradeableOpenfortAccount(
-                payable(
-                    new ERC1967Proxy{salt : bytes32(salt)}(
-                    address(accountImplementation),
-                    abi.encodeCall(UpgradeableOpenfortAccount.initialize, (_admin, entrypointContract, _data))
-                    )
-                )
+            new ERC1967Proxy{salt: salt}(
+                accountImplementation,
+                abi.encodeCall(UpgradeableOpenfortAccount.initialize, (_admin, entrypointContract, _data)) 
             )
         );
     }
@@ -68,13 +64,9 @@ contract UpgradeableOpenfortFactory is IBaseOpenfortFactory {
 
         emit AccountCreated(account, _admin);
         account = address(
-            UpgradeableOpenfortAccount(
-                payable(
-                    new ERC1967Proxy{salt : bytes32(salt)}(
-                    address(accountImplementation),
-                    abi.encodeCall(UpgradeableOpenfortAccount.initialize, (_admin, entrypointContract, _data))
-                    )
-                )
+            new ERC1967Proxy{salt: salt}(
+                accountImplementation,
+                abi.encodeCall(UpgradeableOpenfortAccount.initialize, (_admin, entrypointContract, _data))
             )
         );
     }
