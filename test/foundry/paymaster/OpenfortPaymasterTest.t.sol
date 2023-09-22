@@ -8,6 +8,7 @@ import {TestCounter} from "account-abstraction/test/TestCounter.sol";
 import {TestToken} from "account-abstraction/test/TestToken.sol";
 import {StaticOpenfortFactory} from "contracts/core/static/StaticOpenfortFactory.sol";
 import {StaticOpenfortAccount} from "contracts/core/static/StaticOpenfortAccount.sol";
+import {OpenfortErrorsAndEvents} from "contracts/interfaces/OpenfortErrorsAndEvents.sol";
 import {OpenfortPaymaster} from "contracts/paymaster/OpenfortPaymaster.sol";
 
 contract OpenfortPaymasterTest is Test {
@@ -35,8 +36,9 @@ contract OpenfortPaymasterTest is Test {
 
     uint48 internal constant VALIDUNTIL = 2 ** 48 - 1;
     uint48 internal constant VALIDAFTER = 0;
-    uint256 internal constant EXCHANGERATE = 10_000_000;
+    uint256 internal constant EXCHANGERATE = 10 ** 3;
     uint256 internal constant MOCKSIG = 2 ** 256 - 1;
+    uint256 internal TESTTOKEN_ACCOUNT_PREFUND = 100 * 10 ** 18;
 
     error InvalidTokenRecipient();
 
@@ -201,9 +203,9 @@ contract OpenfortPaymasterTest is Test {
             new StaticOpenfortFactory((payable(vm.envAddress("ENTRY_POINT_ADDRESS"))), address(staticOpenfortAccount));
         // deploy a new TestCounter
         testCounter = new TestCounter();
-        // deploy a new TestToken (ERC20) and mint 100
+        // deploy a new TestToken (ERC20) and mint 1000
         testToken = new TestToken();
-        testToken.mint(address(this), 100);
+        testToken.mint(address(this), 1_000 * 10 ** 18);
 
         // Create an static account wallet and get its address
         vm.prank(factoryAdmin);
@@ -502,8 +504,8 @@ contract OpenfortPaymasterTest is Test {
      */
     function testPaymasterUserOpERC20ValidSigDiffMaxPriorityFeePerGas() public {
         assertEq(testToken.balanceOf(account), 0);
-        testToken.mint(account, 100_000);
-        assertEq(testToken.balanceOf(account), 100_000);
+        testToken.mint(account, TESTTOKEN_ACCOUNT_PREFUND);
+        assertEq(testToken.balanceOf(account), TESTTOKEN_ACCOUNT_PREFUND);
 
         bytes memory dataEncoded = mockedPaymasterDataERC20Dynamic();
 
@@ -566,7 +568,7 @@ contract OpenfortPaymasterTest is Test {
         // Verify that the paymaster has less deposit now
         assert(paymasterDepositBefore > openfortPaymaster.getDeposit());
         // Verifiy that the balance of the smart account has decreased
-        assert(testToken.balanceOf(account) < 100_000);
+        assert(testToken.balanceOf(account) < TESTTOKEN_ACCOUNT_PREFUND);
     }
 
     /*
@@ -575,8 +577,8 @@ contract OpenfortPaymasterTest is Test {
      */
     function testPaymasterUserOpERC20ValidSig() public {
         assertEq(testToken.balanceOf(account), 0);
-        testToken.mint(account, 100_000);
-        assertEq(testToken.balanceOf(account), 100_000);
+        testToken.mint(account, TESTTOKEN_ACCOUNT_PREFUND);
+        assertEq(testToken.balanceOf(account), TESTTOKEN_ACCOUNT_PREFUND);
 
         bytes memory dataEncoded = mockedPaymasterDataERC20Dynamic();
 
@@ -638,7 +640,7 @@ contract OpenfortPaymasterTest is Test {
         // Verify that the paymaster has less deposit now
         assert(paymasterDepositBefore > openfortPaymaster.getDeposit());
         // Verifiy that the balance of the smart account has decreased
-        assert(testToken.balanceOf(account) < 100_000);
+        assert(testToken.balanceOf(account) < TESTTOKEN_ACCOUNT_PREFUND);
     }
 
     /*
@@ -647,9 +649,9 @@ contract OpenfortPaymasterTest is Test {
      */
     function testPaymasterUserOpERC20FixedValidSig() public {
         assertEq(testToken.balanceOf(account), 0);
-        testToken.mint(account, 100_000);
-        assertEq(testToken.balanceOf(account), 100_000);
-        uint256 pricePerTransaction = 1;
+        testToken.mint(account, TESTTOKEN_ACCOUNT_PREFUND);
+        assertEq(testToken.balanceOf(account), TESTTOKEN_ACCOUNT_PREFUND);
+        uint256 pricePerTransaction = 10 ** 18;
 
         bytes memory dataEncoded = mockedPaymasterDataERC20Fixed(pricePerTransaction);
 
@@ -669,7 +671,7 @@ contract OpenfortPaymasterTest is Test {
         OpenfortPaymaster.PolicyStrategy memory strategy;
         strategy.paymasterMode = OpenfortPaymaster.Mode.FixedRate;
         strategy.erc20Token = address(testToken);
-        strategy.exchangeRate = 1;
+        strategy.exchangeRate = pricePerTransaction;
 
         // Simulating that the Paymaster gets the userOp and signs it
         bytes32 hash;
@@ -711,7 +713,7 @@ contract OpenfortPaymasterTest is Test {
         // Verify that the paymaster has less deposit now
         assert(paymasterDepositBefore > openfortPaymaster.getDeposit());
         // Verifiy that the balance of the smart account has decreased
-        assert(testToken.balanceOf(account) == 99_999);
+        assert(testToken.balanceOf(account) == TESTTOKEN_ACCOUNT_PREFUND-pricePerTransaction);
     }
 
     /*
@@ -720,8 +722,8 @@ contract OpenfortPaymasterTest is Test {
      */
     function testPaymasterUserOpERC20ValidSigExecBatch() public {
         assertEq(testToken.balanceOf(account), 0);
-        testToken.mint(account, 100_000);
-        assertEq(testToken.balanceOf(account), 100_000);
+        testToken.mint(account, TESTTOKEN_ACCOUNT_PREFUND);
+        assertEq(testToken.balanceOf(account), TESTTOKEN_ACCOUNT_PREFUND);
 
         assertEq(testCounter.counters(account), 0);
 
@@ -791,7 +793,7 @@ contract OpenfortPaymasterTest is Test {
         // Verify that the paymaster has less deposit now
         assert(paymasterDepositBefore > openfortPaymaster.getDeposit());
         // Verifiy that the balance of the smart account has decreased
-        assert(testToken.balanceOf(account) < 100_000);
+        assert(testToken.balanceOf(account) < TESTTOKEN_ACCOUNT_PREFUND);
         assertEq(testCounter.counters(account), 1);
     }
 
@@ -801,12 +803,12 @@ contract OpenfortPaymasterTest is Test {
      */
     function testPaymasterUserOpERC20FixedValidSigExecBatch() public {
         assertEq(testToken.balanceOf(account), 0);
-        testToken.mint(account, 100_000);
-        assertEq(testToken.balanceOf(account), 100_000);
+        testToken.mint(account, TESTTOKEN_ACCOUNT_PREFUND);
+        assertEq(testToken.balanceOf(account), TESTTOKEN_ACCOUNT_PREFUND);
 
         assertEq(testCounter.counters(account), 0);
 
-        uint256 pricePerTransaction = 1;
+        uint256 pricePerTransaction = 10 ** 18;
 
         bytes memory dataEncoded = mockedPaymasterDataERC20Fixed(pricePerTransaction);
 
@@ -874,7 +876,7 @@ contract OpenfortPaymasterTest is Test {
         // Verify that the paymaster has less deposit now
         assert(paymasterDepositBefore > openfortPaymaster.getDeposit());
         // Verifiy that the balance of the smart account has decreased
-        assert(testToken.balanceOf(account) == 99_999);
+        assert(testToken.balanceOf(account) == TESTTOKEN_ACCOUNT_PREFUND-pricePerTransaction);
         assertEq(testCounter.counters(account), 1);
     }
 
@@ -884,8 +886,8 @@ contract OpenfortPaymasterTest is Test {
      */
     function testPaymasterUserOpERC20FixedExpensiveValidSigExecBatch() public {
         assertEq(testToken.balanceOf(account), 0);
-        testToken.mint(account, 100_000);
-        assertEq(testToken.balanceOf(account), 100_000);
+        testToken.mint(account, TESTTOKEN_ACCOUNT_PREFUND);
+        assertEq(testToken.balanceOf(account), TESTTOKEN_ACCOUNT_PREFUND);
 
         assertEq(testCounter.counters(account), 0);
 
@@ -957,7 +959,7 @@ contract OpenfortPaymasterTest is Test {
         // Verify that the paymaster has less deposit now
         assert(paymasterDepositBefore > openfortPaymaster.getDeposit());
         // Verifiy that the balance of the smart account has decreased
-        assert(testToken.balanceOf(account) == 99_990);
+        assert(testToken.balanceOf(account) == TESTTOKEN_ACCOUNT_PREFUND-pricePerTransaction);
         assertEq(testCounter.counters(account), 1);
     }
 
@@ -1130,8 +1132,8 @@ contract OpenfortPaymasterTest is Test {
      */
     function testFailPaymasterUserOpERC20ValidSigSmallApprove() public {
         assertEq(testToken.balanceOf(account), 0);
-        testToken.mint(account, 100_000);
-        assertEq(testToken.balanceOf(account), 100_000);
+        testToken.mint(account, TESTTOKEN_ACCOUNT_PREFUND);
+        assertEq(testToken.balanceOf(account), TESTTOKEN_ACCOUNT_PREFUND);
 
         bytes memory dataEncoded = mockedPaymasterDataERC20Dynamic();
 
@@ -1193,7 +1195,7 @@ contract OpenfortPaymasterTest is Test {
         // Verify that the paymaster has the same deposit
         assert(paymasterDepositBefore == openfortPaymaster.getDeposit());
         // Verify that the balance of the smart account has not decreased
-        assertEq(testToken.balanceOf(account), 100_000);
+        assertEq(testToken.balanceOf(account), TESTTOKEN_ACCOUNT_PREFUND);
         // Verify that the counter has not increased
         assertEq(testCounter.counters(account), 0);
 
@@ -1206,17 +1208,17 @@ contract OpenfortPaymasterTest is Test {
     /*
      * Test UpdateTokenRecipient function
      */
-    // function testUpdateTokenRecipient() public {
-    //     assertEq(openfortPaymaster.tokenRecipient(), paymasterAdmin);
-    //     vm.expectRevert("Ownable: caller is not the owner");
-    //     openfortPaymaster.updateTokenRecipient(factoryAdmin);
+    function testUpdateTokenRecipient() public {
+        assertEq(openfortPaymaster.tokenRecipient(), paymasterAdmin);
+        vm.expectRevert("Ownable: caller is not the owner");
+        openfortPaymaster.updateTokenRecipient(factoryAdmin);
 
-    //     vm.prank(paymasterAdmin);
-    //     vm.expectRevert(InvalidTokenRecipient.selector);
-    //     openfortPaymaster.updateTokenRecipient(address(0));
+        vm.prank(paymasterAdmin);
+        vm.expectRevert(OpenfortErrorsAndEvents.ZeroValueNotAllowed.selector);
+        openfortPaymaster.updateTokenRecipient(address(0));
 
-    //     vm.prank(paymasterAdmin);
-    //     openfortPaymaster.updateTokenRecipient(factoryAdmin);
-    //     assertEq(openfortPaymaster.tokenRecipient(), factoryAdmin);
-    // }
+        vm.prank(paymasterAdmin);
+        openfortPaymaster.updateTokenRecipient(factoryAdmin);
+        assertEq(openfortPaymaster.tokenRecipient(), factoryAdmin);
+    }
 }
