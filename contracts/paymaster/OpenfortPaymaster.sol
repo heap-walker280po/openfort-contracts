@@ -6,22 +6,28 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {UserOperation, UserOperationLib, IEntryPoint} from "account-abstraction/core/BaseAccount.sol";
-import {BasePaymaster} from "account-abstraction/core/BasePaymaster.sol";
 import "account-abstraction/core/Helpers.sol" as Helpers;
+import {BaseOpenfortPaymaster} from "./BaseOpenfortPaymaster.sol";
+import {OpenfortErrorsAndEvents} from "../interfaces/OpenfortErrorsAndEvents.sol";
 
 /**
  * @title OpenfortPaymaster (Non-upgradeable)
  * @author Eloi<eloi@openfort.xyz>
- * @notice A paymaster inspired in the VerifyingPaymaster samples from eth-infinitism and Stackups' modification.
+ * @notice A paymaster that uses external service to decide whether to pay for the UserOp.
+ * The Paymaster trusts an external signer (owner) to sign each user operation.
+ * The calling user must pass the UserOp to that external signer first, which performs
+ * whatever off-chain verification before signing the UserOp.
+ * It has the following features:
+ *  - Sponsor the whole UserOp (PayForUser mode)
+ *  - Let the sender pay fees in ERC20 (both using an exchange rate per gas or per userOp)
+ *  - All ERC20s used to sponsor gas go to the address `tokenRecipient`
  */
-contract OpenfortPaymaster is BasePaymaster {
+contract OpenfortPaymaster is BaseOpenfortPaymaster {
     using ECDSA for bytes32;
     using UserOperationLib for UserOperation;
     using SafeERC20 for IERC20;
 
-    uint256 private constant VALID_PND_OFFSET = 20; // length of an address
-    uint256 private constant SIGNATURE_OFFSET = 180; // 20+48+48+64 = 180
-    uint256 private constant POST_OP_GAS = 35000;
+    uint256 private constant SIGNATURE_OFFSET = 180; // 20+48+48+32+32 = 180
 
     address public tokenRecipient;
 
@@ -37,13 +43,19 @@ contract OpenfortPaymaster is BasePaymaster {
         uint256 exchangeRate;
     }
 
-    error InvalidTokenRecipient();
+    /// @notice When a transaction has been paid using an ERC20 token
+    event GasPaidInERC20(address erc20Token, uint256 actualGasCost, uint256 actualTokensSent);
 
-    event GasPaidInERC20(address ERC20, uint256 actualGasCost, uint256 actualTokensSent);
+    /// @notice When the owner deposits gas to the EntryPoint
+    event GasDeposited(address indexed from, address indexed depositor, uint256 indexed value);
+
+    /// @notice When the owner withdraws gas from the EntryPoint
+    event GasWithdrawn(address indexed depositor, address indexed to, uint256 indexed value);
+
+    /// @notice When tokenRecipient changes
     event TokenRecipientUpdated(address oldTokenRecipient, address newTokenRecipient);
 
-    constructor(IEntryPoint _entryPoint, address _owner) BasePaymaster(_entryPoint) {
-        _transferOwnership(_owner);
+    constructor(IEntryPoint _entryPoint, address _owner) BaseOpenfortPaymaster(_entryPoint, _owner) {
         tokenRecipient = _owner;
     }
 
@@ -72,23 +84,15 @@ contract OpenfortPaymaster is BasePaymaster {
             userOp.maxFeePerGas,
             userOp.maxPriorityFeePerGas
         );
-        bytes memory secondHalf = abi.encode(
-            block.chainid,
-            address(this),
-            validUntil,
-            validAfter,
-            strategy.paymasterMode,
-            strategy.erc20Token,
-            strategy.exchangeRate
-        );
+        bytes memory secondHalf = abi.encode(block.chainid, address(this), validUntil, validAfter, strategy);
         return keccak256(abi.encodePacked(firstHalf, secondHalf));
     }
 
     /**
      * Verify that the paymaster owner has signed this request.
      * The "paymasterAndData" is expected to be the paymaster and a signature over the entire request params
-     * paymasterAndData[:20]: address(this)
-     * paymasterAndData[20:148]: abi.encode(validUntil, validAfter, strategy) // 20+48+48+64
+     * paymasterAndData[:ADDRESS_OFFSET]: address(this)
+     * paymasterAndData[ADDRESS_OFFSET:SIGNATURE_OFFSET]: abi.encode(validUntil, validAfter, strategy) // 20+48+48+32+32+32
      * paymasterAndData[SIGNATURE_OFFSET:]: signature
      */
     function _validatePaymasterUserOp(
@@ -106,14 +110,7 @@ contract OpenfortPaymaster is BasePaymaster {
             return ("", Helpers._packValidationData(true, validUntil, validAfter));
         }
 
-        context = abi.encode(
-            userOp.sender,
-            strategy.paymasterMode,
-            strategy.erc20Token,
-            strategy.exchangeRate,
-            userOp.maxFeePerGas,
-            userOp.maxPriorityFeePerGas
-        );
+        context = abi.encode(userOp.sender, strategy, userOp.maxFeePerGas, userOp.maxPriorityFeePerGas);
 
         // If the parsePaymasterAndData was signed by the owner of the paymaster
         // return the context and validity (validUntil, validAfter).
@@ -124,41 +121,39 @@ contract OpenfortPaymaster is BasePaymaster {
      * For ERC20 modes (DynamicRate and FixedRate), transfer the right amount of tokens from the sender to the designated recipient
      */
     function _postOp(PostOpMode mode, bytes calldata context, uint256 actualGasCost) internal override {
-        (
-            address sender,
-            Mode paymasterMode,
-            IERC20 token,
-            uint256 exchangeRate,
-            uint256 maxFeePerGas,
-            uint256 maxPriorityFeePerGas
-        ) = abi.decode(context, (address, Mode, IERC20, uint256, uint256, uint256));
+        (address sender, PolicyStrategy memory strategy, uint256 maxFeePerGas, uint256 maxPriorityFeePerGas) =
+            abi.decode(context, (address, PolicyStrategy, uint256, uint256));
 
-        if (paymasterMode == Mode.DynamicRate) {
-            uint256 opGasPrice;
-            unchecked {
-                if (maxFeePerGas == maxPriorityFeePerGas) {
-                    opGasPrice = maxFeePerGas;
-                } else {
-                    opGasPrice = Math.min(maxFeePerGas, maxPriorityFeePerGas + block.basefee);
-                }
+        // Getting OP gas price
+        uint256 opGasPrice;
+        unchecked {
+            if (maxFeePerGas == maxPriorityFeePerGas) {
+                // Legacy mode (for networks that do not support basefee opcode)
+                opGasPrice = maxFeePerGas;
+            } else {
+                opGasPrice = Math.min(maxFeePerGas, maxPriorityFeePerGas + block.basefee);
             }
+        }
 
-            uint256 actualTokenCost = ((actualGasCost + (POST_OP_GAS * opGasPrice)) * exchangeRate) / 1e18;
+        uint256 actualOpCost = actualGasCost + (postOpGas * opGasPrice);
+
+        if (strategy.paymasterMode == Mode.DynamicRate) {
+            uint256 actualTokenCost = actualOpCost * strategy.exchangeRate;
             if (mode != PostOpMode.postOpReverted) {
-                emit GasPaidInERC20(address(token), actualGasCost, actualTokenCost);
-                token.safeTransferFrom(sender, tokenRecipient, actualTokenCost);
+                emit GasPaidInERC20(address(strategy.erc20Token), actualOpCost, actualTokenCost);
+                IERC20(strategy.erc20Token).safeTransferFrom(sender, tokenRecipient, actualTokenCost);
             }
-        } else if (paymasterMode == Mode.FixedRate) {
-            emit GasPaidInERC20(address(token), actualGasCost, exchangeRate);
-            token.safeTransferFrom(sender, tokenRecipient, exchangeRate);
+        } else if (strategy.paymasterMode == Mode.FixedRate) {
+            emit GasPaidInERC20(address(strategy.erc20Token), actualOpCost, strategy.exchangeRate);
+            IERC20(strategy.erc20Token).safeTransferFrom(sender, tokenRecipient, strategy.exchangeRate);
         }
     }
 
     /**
      * Parse paymasterAndData
      * The "paymasterAndData" is expected to be the paymaster and a signature over the entire request params
-     * paymasterAndData[:20]: address(this)
-     * paymasterAndData[20:SIGNATURE_OFFSET]: (validUntil, validAfter, strategy) // 20+48+48+64
+     * paymasterAndData[:ADDRESS_OFFSET]: address(this)
+     * paymasterAndData[ADDRESS_OFFSET:SIGNATURE_OFFSET]: (validUntil, validAfter, strategy)
      * paymasterAndData[SIGNATURE_OFFSET:]: signature
      */
     function parsePaymasterAndData(bytes calldata paymasterAndData)
@@ -167,15 +162,31 @@ contract OpenfortPaymaster is BasePaymaster {
         returns (uint48 validUntil, uint48 validAfter, PolicyStrategy memory strategy, bytes calldata signature)
     {
         (validUntil, validAfter, strategy) =
-            abi.decode(paymasterAndData[VALID_PND_OFFSET:SIGNATURE_OFFSET], (uint48, uint48, PolicyStrategy));
+            abi.decode(paymasterAndData[ADDRESS_OFFSET:SIGNATURE_OFFSET], (uint48, uint48, PolicyStrategy));
         signature = paymasterAndData[SIGNATURE_OFFSET:];
+    }
+
+    /**
+     * @dev Override the default implementation.
+     */
+    function deposit() public payable override {
+        entryPoint.depositTo{value: msg.value}(address(this));
+        emit GasDeposited(msg.sender, msg.sender, msg.value);
+    }
+
+    /**
+     * @inheritdoc BaseOpenfortPaymaster
+     */
+    function withdrawTo(address payable _withdrawAddress, uint256 _amount) public override onlyOwner {
+        entryPoint.withdrawTo(_withdrawAddress, _amount);
+        emit GasWithdrawn(msg.sender, _withdrawAddress, _amount);
     }
 
     /**
      * Allows the owner of the paymaster to update the token recipient address
      */
     function updateTokenRecipient(address _newTokenRecipient) external onlyOwner {
-        if (_newTokenRecipient == address(0)) revert InvalidTokenRecipient();
+        if (_newTokenRecipient == address(0)) revert OpenfortErrorsAndEvents.ZeroValueNotAllowed();
         emit TokenRecipientUpdated(tokenRecipient, _newTokenRecipient);
         tokenRecipient = _newTokenRecipient;
     }
